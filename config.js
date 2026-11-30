@@ -20,7 +20,7 @@ if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'Mac
 
 // This copy of the site's code. Bumped on every publish together with the ?v= on the pages and version.json, so a
 // tab left open can tell a newer version is out (see layout.js).
-const SN_BUILD = '20261123c';
+const SN_BUILD = '20261130a';
 
 const SN_ENV = (function () {
   const API = {
@@ -1005,6 +1005,7 @@ const SN = {
   itemTotal(cfg, it) {
     if (SN.paidNow(it)) { const ev = SN.classEvent(cfg, it); return it.qty * (ev ? Number(ev.price) || 0 : Number(it.price) || 0); }
     if (it.kind === 'custom') return it.qty * SN.customPrice(cfg);
+    if (it.kind === 'other') return (Number(it.qty) || 0) * (Number(it.unit) || 0);   // a custom order line (phone orders): her own price
     return SN.artisanCheck(cfg, it.fq).qty * SN.perCookie(cfg, it.kind);
   },
 
@@ -1059,15 +1060,17 @@ const SN = {
     return SN.isoDate(new Date()) <= cfg.specialUntil;
   },
 
-  itemLabel(kind) { return kind === 'custom' ? 'Custom Cookies' : kind === 'mini' ? 'Mini Artisan' : kind === 'class' ? 'Class' : kind === 'kit' ? 'Pre-order' : 'Large Artisan'; },
+  itemLabel(kind) { return kind === 'custom' ? 'Custom Cookies' : kind === 'mini' ? 'Mini Artisan' : kind === 'class' ? 'Class' : kind === 'kit' ? 'Pre-order' : kind === 'other' ? 'Custom Order' : 'Large Artisan'; },
   // "24 Custom Cookies", a class "2 spots · Holiday decorating", a pre-order kit "2 × Santa cookie kit"
   itemHeading(it) {
     if (it.kind === 'class') return it.qty + ' spot' + (it.qty > 1 ? 's' : '') + ' · ' + it.title;
     if (it.kind === 'kit') return it.qty + ' × ' + it.title;
+    if (it.kind === 'other') return it.qty + ' × ' + it.desc;
     return it.qty + ' ' + SN.itemLabel(it.kind);
   },
 
   describeItem(cfg, it) {
+    if (it.kind === 'other') return 'Custom Order · ' + (it.taxable === false ? 'no tax' : 'taxed');
     if (SN.paidNow(it)) { const ev = SN.classEvent(cfg, it) || it; return [it.summary || SN.classWhen(ev), SN.eventPlace(ev)].filter(Boolean).join(' · '); }
     if (it.kind === 'custom') {
       return it.designs + ' design' + (it.designs > 1 ? 's' : '') + ' · estimated at ' + SN.money(SN.customPrice(cfg)) + ' each' + (it.photoName ? ' · photo attached' : '');
@@ -1086,6 +1089,8 @@ const SN = {
   // A percent promo code becomes its own discount line.
   linesFromOrder(cfg, o) {
     const lines = o.items.map((it) => {
+      // A custom order line goes to its own QuickBooks product, taxed or not (item / taxable).
+      if (it.kind === 'other') return { desc: it.desc, qty: it.qty, unit: Math.round(Number(it.unit) * 100) / 100, item: 'other', taxable: it.taxable !== false };
       // Orders from the Sheet carry the unit price they were quoted at; otherwise use today's prices.
       const unit = it.unit != null ? it.unit : it.kind === 'custom' ? SN.customPrice(cfg) : SN.perCookie(cfg, it.kind);
       const desc = SN.paidNow(it)

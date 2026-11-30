@@ -716,3 +716,7 @@ textarea.input.one-line { min-height: 0; resize: none; line-height: 1.4; }
 
 /* Admin: a class whose date has passed (see pastClassNote in admin.js). */
 .ev-past-note { margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid var(--coral); background: #FFF6F3; border-radius: 0 10px 10px 0; font-size: 14px; color: var(--navy); }
+
+/* Admin review: the tax choice under a custom order invoice line. */
+.inv-tax { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -2px 0 12px; }
+.inv-tax .input { width: auto; min-height: 38px; }

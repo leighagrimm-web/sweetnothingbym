@@ -14,7 +14,7 @@
   let cfg = null;          // settings being edited
   let stamp = '';          // fingerprint of the Sheet's settings when loaded (to notice when someone else saves)
   let base = null;         // the settings as last loaded or saved (cleaned), so Save sends only what changed here
-  const NEEDS_CODE = '2026-11-23';   // the Code.gs (CODE_VERSION) this page needs
+  const NEEDS_CODE = '2026-11-30';   // the Code.gs (CODE_VERSION) this page needs
   let orders = [];
   let messages = [];
   let codes = [];
@@ -251,7 +251,9 @@
           "go": "orders",
           "a": [
             "Orders → **+ Add phone order**. Fill in the customer and what they want. Any date works, even blocked or full weeks, and you can set the price per cookie, add a rush fee and a note.",
-            "**Create & approve** emails the confirmation and invoice in one step; the customer never gets a “request received” email. **Save without approving** keeps it as Pending review."
+            "**Create & approve** emails the confirmation and invoice in one step; the customer never gets a “request received” email. **Save without approving** keeps it as Pending review.",
+            "**+ Custom Order** is for anything with your own price, like a cookie party: what it is, the quantity (1 for a flat price, or the number of guests), the price each, and **No tax** or **Taxed (food rate)**. It doesn’t count toward your weekly cookie limits. Choose **At their place** for a party at their home: you enter their address and there’s no drop-off fee.",
+            "QuickBooks uses two products for these: **Custom Order (no tax)** and **Custom Order (taxed)**. The site makes them the first time. Give **Custom Order (taxed)** the same sales tax category as Custom Cookies in QuickBooks, once, so it gets the food rate."
           ]
         },
         {
@@ -501,6 +503,11 @@
   // Newest first. Add an entry with each update (id = the date it went live, plus a letter for a second one that day);
   // "go" links to the admin tab it's about.
   const RELEASES = [
+    { id: '2026-11-30', title: 'Custom orders and parties', items: [
+      { t: 'A Custom Order line in phone orders', d: 'Add phone order now has + Custom Order: type what it is (a cookie party, a one-off item), the quantity and your price each, and choose No tax or Taxed (food rate). It goes through the usual approve → QuickBooks invoice → payment steps, with payment due a week before like cookies.', go: 'orders' },
+      { t: 'At their place', d: 'Phone orders can now be Pickup, Drop-off or At their place, for a party at the customer’s home: their address, no drop-off fee. Emails say “At your place”.', go: 'orders' },
+      { t: 'Custom lines on any invoice', d: 'When reviewing an order, + Add a custom order line adds a line with its own Taxed or No tax choice.', go: 'orders' }
+    ] },
     { id: '2026-11-23', title: 'Pre-orders for kits', items: [
       { t: 'A Pre-order button', d: 'Events & Parties cards can now use a Pre-order button for kits (like the Santa cookie kit) and other items people pay for ahead. Customers pay through Square at checkout like a class, but the card says “$25 each” and “Order by …”, with no spots or calendar invites.', go: 'events' },
       { t: 'Pre-orders close on their own', d: 'Pick how many days before the pickup date pre-orders close; after that the card says pre-orders are closed. Set “How many you can make” to stop at a number.', go: 'events' },
@@ -954,8 +961,8 @@
     // Six columns with related details stacked, so the table fits a laptop screen without scrolling sideways.
     const small = (t) => '<br><span class="muted" style="font-size:13px">' + t + '</span>';
     body.innerHTML = list.map((o) => {
-      const items = o.items.map((it) => esc(SN.paidNow(it) ? it.qty + ' × ' + it.title : it.qty + ' ' + SN.itemLabel(it.kind))).join('<br>');
-      const ful = isClass(o) ? o.type : o.fulfillment === 'delivery' && o.address ? 'Drop-off · ' + esc(o.address.zip) : 'Pickup';
+      const items = o.items.map((it) => esc(SN.paidNow(it) ? it.qty + ' × ' + it.title : it.kind === 'other' ? it.qty + ' × ' + it.desc : it.qty + ' ' + SN.itemLabel(it.kind))).join('<br>');
+      const ful = isClass(o) ? o.type : o.fulfillment === 'delivery' && o.address ? 'Drop-off · ' + esc(o.address.zip) : o.fulfillment === 'home' ? 'At their place' : 'Pickup';
       const total = o.invoice
         ? '<strong>' + money(o.invoice.total) + '</strong>' + (o.invoice.changed ? small('was est. ' + money(o.total)) : '')
         : money(o.total) + small(isClass(o) ? '' : 'estimate');
@@ -1082,7 +1089,7 @@
 
   // Cookies, class spots and money in a set of orders.
   function tally(list) {
-    const t = { orders: list.length, custom: 0, mini: 0, large: 0, spots: 0, kits: 0, money: 0 };
+    const t = { orders: list.length, custom: 0, mini: 0, large: 0, spots: 0, kits: 0, other: 0, money: 0 };
     list.forEach((o) => {
       o.items.forEach((it) => { if (it.kind === 'class') t.spots += it.qty; else if (it.kind === 'kit') t.kits += it.qty; else t[it.kind] += it.qty; });
       t.money += o.invoice ? Number(o.invoice.total) || 0 : Number(o.total) || 0;
@@ -1095,14 +1102,15 @@
     const names = {};
     (cfg.flavors || []).forEach((f) => { names[f.id] = f.name; });
     const art = { mini: {}, large: {} };
-    const custom = [], classes = {}, kits = {};
+    const custom = [], classes = {}, kits = {}, others = [];
     list.forEach((o) => o.items.forEach((it) => {
       if (it.kind === 'custom') custom.push({ o, it });
+      else if (it.kind === 'other') others.push({ o, it });
       else if (it.kind === 'class') { const k = it.title; classes[k] = classes[k] || { title: it.title, spots: 0, date: o.dateNeeded }; classes[k].spots += it.qty; }
       else if (it.kind === 'kit') { const k = it.eventId || it.title; kits[k] = kits[k] || { title: it.title, qty: 0, date: o.dateNeeded }; kits[k].qty += it.qty; }
       else Object.keys(it.fq || {}).forEach((id) => { const n = names[id] || (it.flavorNames || {})[id] || id; art[it.kind][n] = (art[it.kind][n] || 0) + it.fq[id]; });
     }));
-    return { art, custom, classes: Object.keys(classes).map((k) => classes[k]), kits: Object.keys(kits).map((k) => kits[k]) };
+    return { art, custom, others, classes: Object.keys(classes).map((k) => classes[k]), kits: Object.keys(kits).map((k) => kits[k]) };
   }
 
   // Checks that the numbers on this page can be trusted. Each returns { ok, text, n } (n = order number to open).
@@ -1239,8 +1247,8 @@
         const cards = classCards(all.filter(isClass), d);
         return '<div class="dash-day' + (d === today ? ' today' : '') + '"><div class="dash-day-h">' + esc(dayLabel(d)) + (d === today ? ' · today' : '') + '</div>' + cards +
           (list.length ? list.map((o) => {
-            const what = o.items.map((it) => SN.paidNow(it) ? it.qty + ' × ' + it.title : it.qty + ' ' + (it.kind === 'custom' ? 'custom' : it.kind)).join(', ');
-            const how = isClass(o) ? o.type : o.fulfillment === 'delivery' ? 'Drop-off' : 'Pickup';
+            const what = o.items.map((it) => SN.paidNow(it) ? it.qty + ' × ' + it.title : it.kind === 'other' ? it.qty + ' × ' + it.desc : it.qty + ' ' + (it.kind === 'custom' ? 'custom' : it.kind)).join(', ');
+            const how = isClass(o) ? o.type : o.fulfillment === 'delivery' ? 'Drop-off' : o.fulfillment === 'home' ? 'At their place' : 'Pickup';
             return '<button type="button" class="dash-order' + (isPending(o) ? ' pending' : '') + '" data-dash-open="' + esc(o.number) + '" style="border-left-color:' + ((STATUS_STYLE[o.status] || '').match(/color:([^;]+)/) || [, 'var(--navy)'])[1] + '">' +
               '<strong>' + esc(o.number) + '</strong> ' + esc((o.customer.name || '').split(' ')[0]) +
               '<span>' + esc(what) + '</span><span>' + esc(how) + ' · ' + esc(o.status) + (o.allergies ? ' · Allergy' : '') + '</span></button>';
@@ -1259,6 +1267,7 @@
             ? '<h4 class="dash-h4">' + (size === 'mini' ? 'Mini' : 'Large') + ' artisan</h4><table class="dash-table"><tbody>' + artRows(size) +
               totalRow('Total ' + size, bakeTotals[size]) + '</tbody></table>' : '').join('') +
           (bakeTotals.all ? '<table class="dash-table dash-grand"><tbody>' + totalRow('Total cookies to bake', bakeTotals.all) + '</tbody></table>' : '') +
+          (bake.others.length ? '<h4 class="dash-h4">Custom orders</h4>' + bake.others.map((x) => '<div class="dash-line">' + esc(x.o.number) + ' · ' + esc(dayLabel(x.o.dateNeeded)) + ' · ' + esc(x.it.qty + ' × ' + x.it.desc) + '</div>').join('') : '') +
           (bake.kits.length ? '<h4 class="dash-h4">Pre-orders</h4>' + bake.kits.map((k) => '<div class="dash-line">' + esc(k.title) + ' · pickup ' + esc(dayLabel(k.date)) + ' · <strong>' + k.qty + '</strong> ordered</div>').join('') : '') +
           (bake.classes.length ? '<h4 class="dash-h4">Classes</h4>' + bake.classes.map((k) => '<div class="dash-line">' + esc(k.title) + ' · ' + esc(dayLabel(k.date)) + ' · <strong>' + k.spots + '</strong> spots</div>').join('') : '') +
           (!conf.length ? '<p class="hint">No confirmed orders this week yet.</p>' : '') +
@@ -1414,12 +1423,12 @@
   function requestHtml(o) {
     const it = o.items.map((x) =>
       '<div class="rv-item"><div style="display:flex;justify-content:space-between;gap:12px"><strong>' + esc(SN.itemHeading(x)) + '</strong><span class="muted">' + (isClass(o) ? '' : 'est. ') + money(x.lineTotal) + '</span></div>' +
-      '<div class="hint">' + esc(x.summary) + '</div>' +
-      (x.desc ? '<div class="rv-quote">“' + esc(x.desc) + '”</div>' : '') +
+      '<div class="hint">' + esc(x.kind === 'other' ? 'Custom Order · ' + (x.taxable === false ? 'no tax' : 'taxed at the food rate') : x.summary) + '</div>' +
+      (x.desc && x.kind !== 'other' ? '<div class="rv-quote">“' + esc(x.desc) + '”</div>' : '') +
       customerPhoto(x, 'Inspiration photo') +
       '</div>').join('');
     const where = isClass(o) ? (o.type === 'Pre-order' ? 'Pre-order (picked up at the event)' : 'Class booking')
-      : o.fulfillment === 'delivery' && o.address ? 'Drop-off · ' + esc(o.address.street) + ', ' + esc(o.address.city) + ' ' + esc(o.address.zip)
+      : (o.fulfillment === 'delivery' || o.fulfillment === 'home') && o.address ? (o.fulfillment === 'home' ? 'At their place · ' : 'Drop-off · ') + esc(o.address.street) + ', ' + esc(o.address.city) + ' ' + esc(o.address.zip)
       : 'Pickup in ' + esc(cfg.pickupCity);
     const wk = weekInfo(o);
     const dateBlock = isClass(o) ? esc(o.dateNeeded ? SN.prettyDate(o.dateNeeded) : '—')
@@ -1437,7 +1446,7 @@
         (wk.text ? '<div style="grid-column:1 / -1"><div class="k">That week so far</div><div class="v" style="font-weight:500' + (wk.over ? ';color:var(--error)' : '') + '">' +
           esc(wk.text) + (wk.over ? '. Approving puts it over your limit (' + esc(wk.over) + ').' : '') + '</div></div>' : '') +
         '<div style="grid-column:1 / -1"><div class="k">Pickup / drop-off</div><div class="v">' + where + '</div>' +
-          (o.pickupWindow ? '<div class="hint">' + (o.fulfillment === 'delivery' ? 'Best drop-off window' : 'Best pickup window') + ': ' + esc(o.pickupWindow) + '</div>' : '') +
+          (o.pickupWindow ? '<div class="hint">' + (o.fulfillment === 'delivery' ? 'Best drop-off window' : o.fulfillment === 'home' ? 'Time window' : 'Best pickup window') + ': ' + esc(o.pickupWindow) + '</div>' : '') +
           handoffBlock(o) + '</div>' +
         (o.allergies ? '<div style="grid-column:1 / -1"><div class="k" style="color:var(--error)">Allergies / dietary needs</div><div class="v">' + esc(o.allergies) + '</div></div>' : '') +
         (o.promoCode ? '<div style="grid-column:1 / -1"><div class="k">Code used</div><div class="v">' + esc(o.promoCode) +
@@ -1513,12 +1522,12 @@
   // The time Melissa agreed with the customer for pickup or drop-off. Saving can email it; a reminder goes the morning before.
   function handoffBlock(o) {
     if (isClass(o) || ['Declined', 'Cancelled'].indexOf(o.status) !== -1) return '';
-    const what = o.fulfillment === 'delivery' ? 'drop-off' : 'pickup';
+    const what = o.fulfillment === 'delivery' ? 'drop-off' : o.fulfillment === 'home' ? 'visit' : 'pickup';
     if (rv.editingHandoff) {
       const h = o.handoff || {};
       return '<div class="stack" style="gap:8px;margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:12px">' +
         '<div class="grid-2" style="gap:8px">' +
-          '<div class="field"><label class="label" for="rv-ho-date">' + (what === 'pickup' ? 'Pickup' : 'Drop-off') + ' date</label><input class="input" id="rv-ho-date" type="date" value="' + esc(h.date || o.dateNeeded) + '"></div>' +
+          '<div class="field"><label class="label" for="rv-ho-date">' + (what === 'pickup' ? 'Pickup' : what === 'visit' ? 'Visit' : 'Drop-off') + ' date</label><input class="input" id="rv-ho-date" type="date" value="' + esc(h.date || o.dateNeeded) + '"></div>' +
           '<div class="field"><label class="label" for="rv-ho-time">Time</label><input class="input" id="rv-ho-time" type="time" value="' + esc(to24(h.time)) + '"></div>' +
         '</div>' +
         '<label class="row-gap" style="gap:8px;font-weight:400;font-size:14px"><input type="checkbox" id="rv-ho-notify" checked> Email the customer this time (with your cell and the address)</label>' +
@@ -1575,6 +1584,17 @@
         field('po-x-' + i, 'Describe the cookies', '<textarea class="input" id="po-x-' + i + '" rows="3" ' + attr('desc') + ' placeholder="Theme, colors, names, how many of each design…">' + esc(it.desc) + '</textarea>') +
         '<div class="field"><span class="label">Inspiration photos (optional)</span><div id="po-ph-' + i + '"></div></div></div>';
     }
+    if (it.kind === 'other') {
+      // Anything with her own price: a cookie party, a one-off item. Taxed at the food rate or not, her choice.
+      return '<div class="faq-edit">' + head('Custom Order') +
+        field('po-x-' + i, 'What it is', '<textarea class="input one-line" rows="1" maxlength="300" id="po-x-' + i + '" ' + attr('desc') + ' placeholder="e.g. Cookie decorating party: 12 guests, birthday theme">' + esc(it.desc) + '</textarea>', 'Shown on their invoice and emails.') +
+        '<div class="grid-2">' +
+          field('po-q-' + i, 'Quantity', '<input class="input" id="po-q-' + i + '" type="number" min="1" ' + attr('qty') + ' value="' + esc(it.qty) + '">', 'E.g. 1 for a flat price, or the number of guests.') +
+          field('po-u-' + i, 'Price each', '<div class="input-wrap"><span>$</span><input id="po-u-' + i + '" type="number" min="0" step="0.25" ' + attr('unit') + ' value="' + esc(it.unit) + '"></div>') +
+        '</div>' +
+        field('po-t-' + i, 'Sales tax', '<select class="input" id="po-t-' + i + '" ' + attr('taxable') + '><option value="no"' + (it.taxable === 'no' ? ' selected' : '') + '>No tax</option>' +
+          '<option value="yes"' + (it.taxable === 'yes' ? ' selected' : '') + '>Taxed (food rate)</option></select>', 'QuickBooks adds the tax on its invoice.') + '</div>';
+    }
     if (it.kind === 'mini' || it.kind === 'large') {
       const flavors = (cfg.flavors || []).filter((f) => f.on);
       const total = flavors.reduce((a, f) => a + (Number(it.fq[f.id]) || 0), 0);
@@ -1594,7 +1614,7 @@
       '</div></div>';
   }
   function renderPhoneOrder() {
-    const isDel = po.fulfillment === 'delivery';
+    const isDel = po.fulfillment === 'delivery', isHome = po.fulfillment === 'home';
     const cookies = poHasCookies();
     const zone = (cfg.zones || []).find((z) => z.zip === po.zip);
     const head = '<div class="panel-head"><div><h2 id="review-title">Add phone order</h2></div>' +
@@ -1612,6 +1632,7 @@
         '<button type="button" class="btn dashed small" data-po="add" data-kind="mini">+ Mini Artisan</button>' +
         '<button type="button" class="btn dashed small" data-po="add" data-kind="large">+ Large Artisan</button>' +
         '<button type="button" class="btn dashed small" data-po="add" data-kind="class">+ Class</button>' +
+        '<button type="button" class="btn dashed small" data-po="add" data-kind="other">+ Custom Order</button>' +
       '</div>' +
       (cookies ? '<h3 class="rv-h">Their event</h3><div class="stack">' +
         '<div class="grid-2">' +
@@ -1622,20 +1643,27 @@
         '</div>' +
         field('po-all', 'Allergies or dietary needs (optional)', '<textarea class="input" id="po-all" rows="2" data-pof="allergies">' + esc(po.allergies) + '</textarea>') +
         '</div>' +
-      '<h3 class="rv-h">Pickup or drop-off</h3>' +
-        '<div class="row-gap" style="gap:8px"><button type="button" class="btn small' + (isDel ? ' ghost' : '') + '" data-po="pickup" aria-pressed="' + !isDel + '">Pickup</button>' +
-        '<button type="button" class="btn small' + (isDel ? '' : ' ghost') + '" data-po="delivery" aria-pressed="' + isDel + '">Drop-off</button></div>' +
+      '<h3 class="rv-h">Pickup, drop-off or at their place</h3>' +
+        '<div class="row-gap" style="gap:8px"><button type="button" class="btn small' + (isDel || isHome ? ' ghost' : '') + '" data-po="pickup" aria-pressed="' + !(isDel || isHome) + '">Pickup</button>' +
+        '<button type="button" class="btn small' + (isDel ? '' : ' ghost') + '" data-po="delivery" aria-pressed="' + isDel + '">Drop-off</button>' +
+        '<button type="button" class="btn small' + (isHome ? '' : ' ghost') + '" data-po="home" aria-pressed="' + isHome + '">At their place</button></div>' +
+        (isHome ? '<div class="stack" style="margin-top:12px">' +
+          field('po-st', 'Their street address', '<input class="input" id="po-st" type="text" data-pof="street" value="' + esc(po.street) + '">', 'For a party at their home. QuickBooks works out the tax by this address.') +
+          '<div class="grid-2">' +
+            field('po-city', 'City', '<input class="input" id="po-city" type="text" data-pof="city" value="' + esc(po.city) + '">') +
+            field('po-zip', 'ZIP', '<input class="input" id="po-zip" type="text" inputmode="numeric" maxlength="5" data-pof="zip" value="' + esc(po.zip) + '">') +
+          '</div></div>' : '') +
         (isDel ? '<div class="stack" style="margin-top:12px">' +
           field('po-st', 'Street address', '<input class="input" id="po-st" type="text" data-pof="street" value="' + esc(po.street) + '">') +
           '<div class="grid-2">' +
             field('po-city', 'City', '<input class="input" id="po-city" type="text" data-pof="city" value="' + esc(po.city) + '">') +
             field('po-zip', 'ZIP', '<input class="input" id="po-zip" type="text" inputmode="numeric" maxlength="5" data-pof="zip" value="' + esc(po.zip) + '">',
-              po.zip.length === 5 ? (zone ? 'In your zones: ' + esc(zone.area) + ' · ' + money(zone.fee) : 'Not in your drop-off zones: enter your fee below.') : '') +
+              !isHome && po.zip.length === 5 ? (zone ? 'In your zones: ' + esc(zone.area) + ' · ' + money(zone.fee) : 'Not in your drop-off zones: enter your fee below.') : '') +
           '</div>' +
           field('po-fee', 'Drop-off fee', '<div class="input-wrap"><span>$</span><input id="po-fee" type="number" min="0" step="1" data-pof="fee" value="' + esc(po.fee) + '" placeholder="' + (zone ? esc(zone.fee) : '') + '"></div>',
             'Leave blank to use your zone’s fee.') +
         '</div>' : '') +
-        '<div class="field" style="margin-top:12px"><span class="label">' + (isDel ? 'Drop-off' : 'Pickup') + ' window</span><div class="grid-2">' +
+        '<div class="field" style="margin-top:12px"><span class="label">' + (isDel ? 'Drop-off window' : isHome ? 'Time window' : 'Pickup window') + '</span><div class="grid-2">' +
           poTimes('po-wf', 'winFrom', 7, 21, 'From') + poTimes('po-wt', 'winTo', 7, 21, 'To') + '</div>' +
           '<input class="input" type="text" data-pof="winNote" style="margin-top:8px" placeholder="Note (optional), e.g. Friday after 5 also works" value="' + esc(po.winNote) + '"></div>'
       : '') +
@@ -1674,7 +1702,7 @@
     const el = $('#po-est');
     if (!el) return;
     const per = (k) => (k === 'mini' ? cfg.miniPerDozen : cfg.largePerDozen) / 12;
-    const items = po.items.reduce((a, it) => a + (it.kind === 'custom' ? (Number(it.qty) || 0) * (Number(it.unit) || 0)
+    const items = po.items.reduce((a, it) => a + (it.kind === 'custom' || it.kind === 'other' ? (Number(it.qty) || 0) * (Number(it.unit) || 0)
       : it.kind === 'class' ? 0 : Object.keys(it.fq).reduce((x, id) => x + (Number(it.fq[id]) || 0), 0) * per(it.kind)), 0);
     const zone = (cfg.zones || []).find((z) => z.zip === po.zip);
     const fee = po.fulfillment === 'delivery' ? (po.fee !== '' ? Number(po.fee) || 0 : zone ? Number(zone.fee) || 0 : 0) : 0;
@@ -1714,7 +1742,8 @@
     if (act === 'close') { closeReview(); return; }
     if (act === 'add') {
       const k = b.dataset.kind;
-      po.items.push(k === 'custom' ? { kind: k, qty: String(cfg.minQty || 12), designs: '1', desc: '', unit: String(cfg.customBasePrice || 0) } : k === 'class' ? { kind: k, eventId: '', qty: '1' } : { kind: k, fq: {} });
+      po.items.push(k === 'custom' ? { kind: k, qty: String(cfg.minQty || 12), designs: '1', desc: '', unit: String(cfg.customBasePrice || 0) }
+        : k === 'class' ? { kind: k, eventId: '', qty: '1' } : k === 'other' ? { kind: k, desc: '', qty: '1', unit: '', taxable: 'no' } : { kind: k, fq: {} });
       renderPhoneOrder();
       return;
     }
@@ -1727,7 +1756,7 @@
       renderPhoneOrder();
       return;
     }
-    if (act === 'pickup' || act === 'delivery') { po.fulfillment = act; renderPhoneOrder(); return; }
+    if (act === 'pickup' || act === 'delivery' || act === 'home') { po.fulfillment = act; renderPhoneOrder(); return; }
     if (act === 'create' || act === 'create-approve') createPhoneOrder(b, false, act === 'create-approve');
   }
   async function createPhoneOrder(b, confirmed, approve) {
@@ -1740,7 +1769,8 @@
     const body = {
       items: po.items.map((it, i) => (it.kind === 'custom'
         ? { kind: 'custom', qty: Number(it.qty), designs: Number(it.designs), desc: it.desc, unit: it.unit, photos: po.pickers[i] ? po.pickers[i].photos() : [] }
-        : it.kind === 'class' ? { kind: 'class', eventId: it.eventId, qty: Number(it.qty) } : { kind: it.kind, fq: it.fq })),
+        : it.kind === 'class' ? { kind: 'class', eventId: it.eventId, qty: Number(it.qty) }
+        : it.kind === 'other' ? { kind: 'other', desc: it.desc, qty: Number(it.qty), unit: it.unit, taxable: it.taxable === 'yes' } : { kind: it.kind, fq: it.fq })),
       eventType: po.eventType, eventOther: po.eventOther, dateNeeded: po.date, eventTime: po.eventTime ? SN.time12(po.eventTime) : '', allergies: po.allergies,
       fulfillment: po.fulfillment, address: { street: po.street, city: po.city, zip: po.zip }, deliveryFee: po.fee,
       pickupWindow: po.winFrom && po.winTo ? [SN.time12(po.winFrom) + ' – ' + SN.time12(po.winTo), po.winNote.trim()].filter(Boolean).join(' · ') : po.winNote.trim(),
@@ -1811,12 +1841,17 @@
         '<div class="field inv-unit"><label class="label" for="lu-' + j + '">Each</label><div class="input-wrap"><span>$</span><input id="lu-' + j + '" type="number" step="0.25" data-inv="unit" data-j="' + j + '" value="' + l.unit + '"></div></div>' +
         '<div class="inv-amt" data-amt="' + j + '"></div>' +
         '<button type="button" class="icon-del" data-rv="del-line" data-j="' + j + '" aria-label="Remove line ' + (j + 1) + '">' + SN_ICONS.trash + '</button>' +
-      '</div>').join('');
+      '</div>' +
+      // A custom order line picks its QuickBooks product: taxed at the food rate, or not taxed.
+      (l.item === 'other' ? '<div class="inv-tax"><label class="hint" for="lt-' + j + '">Custom order line ' + (j + 1) + ':</label>' +
+        '<select class="input" id="lt-' + j + '" data-inv="taxable" data-j="' + j + '"><option value="yes"' + (l.taxable !== false ? ' selected' : '') + '>Taxed (food rate)</option>' +
+        '<option value="no"' + (l.taxable === false ? ' selected' : '') + '>No tax</option></select></div>' : '')).join('');
     const body = requestHtml(o) +
       '<h3 class="rv-h">Invoice</h3>' +
       '<p class="hint" style="margin:-6px 0 10px">Starts from what they ordered' + (o.discount ? ', with their promo code as a discount line' : '') + '. Change prices or quantities, or add a line for extras or a discount (use a negative price).</p>' +
       rows +
-      '<button type="button" class="btn dashed small" data-rv="add-line" style="margin-top:6px">+ Add a line</button>' +
+      '<div class="row-gap" style="gap:8px;margin-top:6px"><button type="button" class="btn dashed small" data-rv="add-line">+ Add a line</button>' +
+        '<button type="button" class="btn dashed small" data-rv="add-custom-line">+ Add a custom order line</button></div>' +
       (o.fulfillment === 'delivery'
         ? '<div class="field" style="margin-top:16px;max-width:200px"><label class="label" for="inv-fee">Drop-off fee</label><div class="input-wrap"><span>$</span><input id="inv-fee" type="number" min="0" step="1" data-inv="fee" value="' + rv.fee + '"></div></div>'
         : '') +
@@ -1872,6 +1907,7 @@
     if (k === 'message') { rv.message = t.value; return; }
     if (k === 'declineNote') { rv.declineNote = t.value; return; }
     if (k === 'fee') { rv.fee = t.value === '' ? 0 : parseFloat(t.value); updateReviewTotals(); return; }
+    if (k === 'taxable') { rv.lines[Number(t.dataset.j)].taxable = t.value !== 'no'; return; }
     rv.lines[Number(t.dataset.j)][k] = k === 'desc' ? t.value : (t.value === '' ? 0 : parseFloat(t.value));
     updateReviewTotals();
   }
@@ -1895,6 +1931,7 @@
     switch (act) {
       case 'close': closeReview(); break;
       case 'add-line': rv.lines.push({ desc: '', qty: 1, unit: 0 }); renderReview(); $('#ld-' + (rv.lines.length - 1)).focus(); break;
+      case 'add-custom-line': rv.lines.push({ desc: '', qty: 1, unit: 0, item: 'other', taxable: false }); renderReview(); $('#ld-' + (rv.lines.length - 1)).focus(); break;
       case 'del-line': rv.lines.splice(Number(b.dataset.j), 1); renderReview(); break;
       case 'decline': rv.declining = true; renderReview(); $('#decline-note').focus(); break;
       case 'decline-cancel': rv.declining = false; renderReview(); break;
@@ -2116,7 +2153,7 @@
       ? '<p class="muted">Not set up yet: add <code>QBO_CLIENT_ID</code> and <code>QBO_CLIENT_SECRET</code> in Apps Script → Project Settings → Script Properties.</p>'
       : qb.connected
         ? '<p>Connected to <strong>' + esc(qb.company || 'your company') + '</strong>.</p>' +
-          (qb.items ? '<p class="hint">Invoice items are ready: Custom Cookies, Artisan Cookies, Drop-off Fee, Promo Discount, Gift Card Credit.</p>' : '<p class="hint">Invoice items aren’t set up yet.</p>') +
+          (qb.items ? '<p class="hint">Invoice items are ready: Custom Cookies, Artisan Cookies, Drop-off Fee, Promo Discount, Gift Card Credit, Custom Order (taxed) and Custom Order (no tax).</p>' : '<p class="hint">Invoice items aren’t set up yet.</p>') +
           '<div class="row-gap" style="gap:8px;margin-top:10px"><button type="button" class="btn ghost small" data-pay="items">' + (qb.items ? 'Re-check invoice items' : 'Set up invoice items') + '</button>' +
           '<button type="button" class="btn ghost small" data-pay="disconnect">Disconnect</button></div>'
         : '<p class="muted">' + (qb.error ? 'Not connected (' + esc(qb.error) + ').' : 'Not connected yet.') + '</p>' +

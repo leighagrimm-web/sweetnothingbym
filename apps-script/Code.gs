@@ -604,7 +604,7 @@ function bookingCounts_() {
       if (CLASS_HOLDS_SPOT.indexOf(o.status) !== -1) seats[String(it['Event ID'])] = (seats[String(it['Event ID'])] || 0) + qty;
       return;
     }
-    if (!o.date) return;
+    if (!o.date || kind === 'other') return;   // custom orders don't count toward the weekly cookie caps
     const w = mondayOf_(o.date);
     const type = kind === 'custom' ? 'custom' : 'artisan';
     weeks[w] = weeks[w] || { custom: { approved: 0, pending: 0 }, artisan: { approved: 0, pending: 0 } };
@@ -726,7 +726,10 @@ const MAX_QTY = 2000;
 
 function occasion_(o) { return o.eventType || 'Not specified'; }
 
-function itemLabel_(kind) { return kind === 'custom' ? 'Custom Cookies' : kind === 'mini' ? 'Mini Artisan' : kind === 'class' ? 'Class' : kind === 'kit' ? 'Pre-order' : 'Large Artisan'; }
+function itemLabel_(kind) { return kind === 'custom' ? 'Custom Cookies' : kind === 'mini' ? 'Mini Artisan' : kind === 'class' ? 'Class' : kind === 'kit' ? 'Pre-order' : kind === 'other' ? 'Custom Order' : 'Large Artisan'; }
+// Phone orders can also be "At their place" (a cookie party at the customer's home): their address, no drop-off fee.
+// atAddress_: true when the order happens at the customer's address (drop-off or at their place).
+function atAddress_(o) { return (o.fulfillment === 'delivery' || o.fulfillment === 'home') && !!o.address; }
 
 // admin: a phone order from the admin page (adminCreateOrder): no rate limit, no "taking orders" switch, rule
 // warnings need confirmWarnings, classes are booked without Square, and no request / new-order emails go out.
@@ -799,7 +802,7 @@ function submitOrder_(b, admin) {
         'Order': o.number, 'Received': now, 'Status': o.status, 'Type': o.type,
         'Name': o.customer.name, 'Email': o.customer.email, 'Phone': o.customer.phone,
         'Occasion': o.eventType, 'Date needed': o.dateNeeded,
-        'Pickup / drop-off': paidNow_(o) ? o.type : o.fulfillment === 'delivery' ? 'Drop-off' : 'Pickup',
+        'Pickup / drop-off': paidNow_(o) ? o.type : o.fulfillment === 'delivery' ? 'Drop-off' : o.fulfillment === 'home' ? 'At their place' : 'Pickup',
         'Street': o.address ? o.address.street : '', 'City': o.address ? o.address.city : '', 'ZIP': o.address ? o.address.zip : '',
         'Allergies': o.allergies, 'Event time': o.eventTime, 'Pickup window': o.pickupWindow, 'Subtotal': o.subtotal, 'Tax': o.tax, 'Tax rate': o.taxRate, 'Drop-off fee': o.deliveryFee,
         'Estimated total': o.total, 'Promo code': o.promoCode, 'Discount': o.discount, 'Gift card credit': o.giftCredit,
@@ -807,7 +810,7 @@ function submitOrder_(b, admin) {
         'Customer email': admin ? 'Not sent (phone order)' : 'Sending…', 'Owner alert': admin ? 'Phone order' : 'Sending…', 'Updated': now
       });
       appendObjects_(ss.getSheetByName('OrderItems'), o.items.map((it, i) => ({
-        'Order': o.number, 'Line': i + 1, 'Item': itemLabel_(it.kind) + (paidNowKind_(it.kind) ? ': ' + it.title : ''), 'Kind': it.kind, 'Qty': it.qty,
+        'Order': o.number, 'Line': i + 1, 'Item': itemLabel_(it.kind) + (paidNowKind_(it.kind) ? ': ' + it.title : it.kind === 'other' ? (it.taxable ? ' (taxed)' : ' (no tax)') : ''), 'Kind': it.kind, 'Qty': it.qty,
         'Designs': it.kind === 'custom' ? it.designs : '', 'Flavors': it.kind === 'mini' || it.kind === 'large' ? it.summary : '',
         'Flavors (data)': it.fq ? JSON.stringify(it.fq) : '', 'Description': paidNowKind_(it.kind) ? it.summary : (it.desc || ''), 'Photo': it.photoCell || '',
         'Unit price': it.unit, 'Line total': it.lineTotal, 'Event ID': it.eventId || ''
@@ -946,6 +949,15 @@ function validateOrder_(cfg, b, admin) {
         flavorNames: Object.keys(fq).reduce((a, id) => { a[id] = flavorsById[id].name; return a; }, {}),
         summary: Object.keys(fq).map((id) => fq[id] + ' ' + flavorsById[id].name).join(', ')
       });
+    } else if (kind === 'other' && admin) {
+      // A custom order line from a phone order: her own description, quantity and price, taxed or not.
+      const qty = Math.floor(Number(raw.qty));
+      const desc = clean_(raw.desc, 300);
+      const unit = Number(raw.unit);
+      if (!desc) errors.push('Custom Order: a description');
+      if (!(qty >= 1 && qty <= MAX_QTY)) errors.push('Custom Order: a quantity');
+      if (raw.unit === '' || raw.unit == null || !isFinite(unit) || unit < 0) errors.push('Custom Order: a price');
+      cookies.push({ kind, qty, desc, unit: round2_(unit) || 0, lineTotal: round2_(qty * (unit || 0)), taxable: raw.taxable !== false, summary: '' });
     } else if (kind === 'class') {
       const ev = cfg.events.find((e) => e.id === String(raw.eventId) && e.button === 'Add to bag' && Number(e.price) > 0);
       const qty = Math.floor(Number(raw.qty));
@@ -1021,9 +1033,14 @@ function validateOrder_(cfg, b, admin) {
     else if (blockedDates_(cfg).indexOf(dateNeeded) !== -1) errors.push('a different date (that day is booked)');
     else weekCapErrors_(cfg, dateNeeded, cookies).forEach((e) => errors.push(e));
 
-    const fulfillment = b.fulfillment === 'delivery' ? 'delivery' : 'pickup';
+    const fulfillment = b.fulfillment === 'delivery' ? 'delivery' : admin && b.fulfillment === 'home' ? 'home' : 'pickup';
     let address = null, deliveryFee = 0;
-    if (fulfillment === 'delivery') {
+    if (fulfillment === 'home') {
+      // At their place: their address (QuickBooks taxes by it), no zones and no drop-off fee.
+      const a = b.address || {};
+      address = { street: clean_(a.street, 200), city: clean_(a.city, 80), zip: clean_(a.zip, 5).replace(/\D/g, '') };
+      if (!address.street || !address.city) errors.push('their address');
+    } else if (fulfillment === 'delivery') {
       const a = b.address || {};
       address = { street: clean_(a.street, 200), city: clean_(a.city, 80), zip: clean_(a.zip, 5).replace(/\D/g, '') };
       if (!address.street || !address.city) errors.push('drop-off address');
@@ -1060,7 +1077,7 @@ function weekCapErrors_(cfg, dateNeeded, cookies) {
   const week = (cfg.weekCounts || {})[mondayOf_(dateNeeded)] || { custom: { approved: 0 }, artisan: { approved: 0 } };
   [['custom', 'capCustomPerWeek', 'custom'], ['artisan', 'capArtisanPerWeek', 'artisan']].forEach(([type, key, word]) => {
     const cap = Number(cfg[key]) || 0;
-    const qty = cookies.filter((it) => (type === 'custom') === (it.kind === 'custom')).reduce((a, it) => a + it.qty, 0);
+    const qty = cookies.filter((it) => it.kind !== 'other' && (type === 'custom') === (it.kind === 'custom')).reduce((a, it) => a + it.qty, 0);
     if (!cap || !qty) return;
     const left = Math.max(0, cap - week[type].approved);
     if (qty > left) errors.push(left ? 'a different week (that week only has room for ' + left + ' more ' + word + ' cookies)' : 'a different week (' + word + ' cookies are fully booked that week)');
@@ -1522,7 +1539,8 @@ function readOrders_() {
     (items[num] = items[num] || []).push(Object.assign({
       kind, qty: Number(g('Qty')) || 0, designs, desc: String(g('Description') || ''), fq,
       unit, lineTotal: Number(g('Line total')) || 0,
-      summary: kind === 'custom'
+      taxable: kind === 'other' ? !/no tax/i.test(String(g('Item') || '')) : undefined,
+      summary: kind === 'other' ? '' : kind === 'custom'
         ? designs + ' design' + (designs > 1 ? 's' : '') + ' · estimated at ' + money_(unit) + ' each' + photoCount_(pics.photos.length + pics.photoNames.length)
         : String(g('Flavors') || '')
     }, pics));
@@ -1537,7 +1555,7 @@ function orderFromRow_(h, r, items) {
   const iso = (v) => (v instanceof Date ? v.toISOString() : String(v || ''));
   const how = String(g('Pickup / drop-off'));
   // Times (event time, agreed handoff time) go through timeText_: Sheets turns typed times like "2:00 PM" into time values.
-  const delivery = how === 'Drop-off';
+  const delivery = how === 'Drop-off', home = how === 'At their place';
   const json = (k, fallback) => { try { return g(k) ? JSON.parse(g(k)) : fallback; } catch (e) { return fallback; } };
   const num = String(g('Order')).trim();
   return {
@@ -1545,8 +1563,8 @@ function orderFromRow_(h, r, items) {
     createdAt: iso(g('Received')), status: String(g('Status') || 'Pending review'),
     customer: { name: String(g('Name') || ''), email: String(g('Email') || ''), phone: String(g('Phone') || '') },
     eventType: String(g('Occasion') || ''), dateNeeded: toISODate_(g('Date needed')), allergies: String(g('Allergies') || ''), eventTime: timeText_(g('Event time')), pickupWindow: String(g('Pickup window') || ''),
-    fulfillment: PAID_NOW_TYPES.indexOf(how) !== -1 ? 'class' : delivery ? 'delivery' : 'pickup',   // 'class': paid at checkout, no tax or address
-    address: delivery ? { street: String(g('Street') || ''), city: String(g('City') || ''), zip: String(g('ZIP') || '') } : null,
+    fulfillment: PAID_NOW_TYPES.indexOf(how) !== -1 ? 'class' : delivery ? 'delivery' : home ? 'home' : 'pickup',   // 'class': paid at checkout, no tax or address
+    address: delivery || home ? { street: String(g('Street') || ''), city: String(g('City') || ''), zip: String(g('ZIP') || '') } : null,
     subtotal: Number(g('Subtotal')) || 0, tax: Number(g('Tax')) || 0, taxRate: Number(g('Tax rate')) || 0,
     deliveryFee: Number(g('Drop-off fee')) || 0, total: Number(g('Estimated total')) || 0,
     promoCode: String(g('Promo code') || ''), discount: Number(g('Discount')) || 0, giftCredit: Number(g('Gift card credit')) || 0,
@@ -1576,7 +1594,7 @@ function loadOrder_(number) {
 // The invoice lines an approval starts from (same wording as SN.linesFromOrder on the admin page).
 // A percent promo code becomes its own discount line.
 function startingLines_(o) {
-  const lines = o.items.map((it) => ({
+  const lines = o.items.map((it) => (it.kind === 'other' ? { desc: it.desc, qty: it.qty, unit: round2_(it.unit), item: 'other', taxable: it.taxable !== false } : {
     desc: paidNowKind_(it.kind)
       ? itemLabel_(it.kind) + ': ' + it.title + (it.summary ? ' (' + it.summary + ')' : '')
       : it.qty + ' ' + itemLabel_(it.kind) + (it.summary ? ' (' + it.summary.replace(/ · estimated at .*?each/, '') + ')' : ''),
@@ -1595,7 +1613,9 @@ function adminApprove(number, inv) {
   try {
     o = loadOrder_(number);
     if (o.status !== 'Pending review') return { ok: false, error: number + ' is already ' + o.status + '.' };
-    const lines = (inv.lines || []).map((l) => ({ desc: clean_(l.desc, 300), qty: Number(l.qty), unit: round2_(Number(l.unit)) }));
+    // Custom order lines keep which QuickBooks product they go to (taxed or not).
+    const lines = (inv.lines || []).map((l) => Object.assign({ desc: clean_(l.desc, 300), qty: Number(l.qty), unit: round2_(Number(l.unit)) },
+      l.item === 'other' ? { item: 'other', taxable: l.taxable !== false } : {}));
     if (!lines.length || lines.some((l) => !l.desc || !(l.qty > 0) || !isFinite(l.unit))) return { ok: false, error: 'Every invoice line needs a description and a quantity.' };
     const fee = o.fulfillment === 'delivery' ? Math.max(0, Number(inv.fee) || 0) : 0;
     const subtotal = round2_(lines.reduce((a, l) => a + l.qty * l.unit, 0));
@@ -1827,7 +1847,7 @@ function sendHandoffReminders_(sh, rows) {
 // 8 days out gets one reminder email (after 9 AM), with the amount due and the QuickBooks pay link.
 const PAY_DUE_DAYS = 7;
 // Bump this (the date) whenever admin.js needs something new from Code.gs, and set NEEDS_CODE in admin.js to match.
-const CODE_VERSION = '2026-11-23e';
+const CODE_VERSION = '2026-11-30';
 function daysUntil_(iso) {
   const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
   return Math.round((Date.parse(iso + 'T12:00:00Z') - Date.parse(today + 'T12:00:00Z')) / 864e5);
@@ -2225,12 +2245,17 @@ const QB_ITEMS = [
   ['artisan', 'Artisan Cookies', true, 'Mini and large artisan cookies', 'NonInventory'],
   ['dropoff', 'Drop-off Fee', false, 'Local drop-off', 'Service'],
   ['discount', 'Promo Discount', true, 'Promo code or price adjustment', 'Service'],
-  ['gift', 'Gift Card Credit', false, 'Sweet Nothings gift card applied', 'Service']
+  ['gift', 'Gift Card Credit', false, 'Sweet Nothings gift card applied', 'Service'],
+  // Custom order lines from a phone order (a cookie party, anything with her own price): taxed or not, line by line.
+  // The taxed one needs the same sales tax category as Custom Cookies in QuickBooks, so it gets the food rate.
+  ['otherTax', 'Custom Order (taxed)', true, 'Custom order, taxed', 'NonInventory'],
+  ['otherNoTax', 'Custom Order (no tax)', false, 'Custom order, not taxed (e.g. a cookie party)', 'Service']
 ];
 function qbItems_(force) {
   const key = 'QBO_ITEMS_' + SCRIPT_PROPS().getProperty('QBO_REALM_ID');
   const saved = SCRIPT_PROPS().getProperty(key);
-  if (saved && !force) return JSON.parse(saved);
+  // A saved list from before a product was added is looked up again, so new products get created.
+  if (saved && !force) { const m = JSON.parse(saved); if (QB_ITEMS.every(([k]) => m[k])) return m; }
   const accounts = (qbQuery_("select * from Account where AccountType = 'Income' maxresults 100").Account || []);
   const income = accounts.find((a) => /sales/i.test(a.Name)) || accounts[0];
   if (!income) throw new Error('No income account found in QuickBooks.');
@@ -2288,7 +2313,9 @@ function qbInvoiceForOrder_(cfg, o) {
       DetailType: 'SalesItemLineDetail', Amount: round2_(qty * unit), Description: desc.slice(0, 4000),
       SalesItemLineDetail: { ItemRef: { value: items[itemKey] }, Qty: qty, UnitPrice: unit, TaxCodeRef: { value: taxable ? 'TAX' : 'NON' } }
     });
-    const lines = inv.lines.map((l) => line(l.unit < 0 ? 'discount' : /artisan|mini|large/i.test(l.desc) ? 'artisan' : 'custom', l.desc, l.qty, l.unit, true));
+    const lines = inv.lines.map((l) => (l.item === 'other'
+      ? line(l.taxable === false ? 'otherNoTax' : 'otherTax', l.desc, l.qty, l.unit, l.taxable !== false)
+      : line(l.unit < 0 ? 'discount' : /artisan|mini|large/i.test(l.desc) ? 'artisan' : 'custom', l.desc, l.qty, l.unit, true)));
     if (inv.fee) lines.push(line('dropoff', 'Drop-off fee', 1, inv.fee, false));
     if (inv.credit) lines.push(line('gift', 'Gift card ' + (o.promoCode || ''), 1, -inv.credit, false));
     const created = qbFetch_('post', '/invoice', {
@@ -2296,7 +2323,7 @@ function qbInvoiceForOrder_(cfg, o) {
       Line: lines,
       // No tax amount is sent: QuickBooks' automated sales tax works it out from the items' tax categories and the
       // address (her business address for pickup; the drop-off address below for drop-off orders).
-      ShipAddr: o.fulfillment === 'delivery' && o.address
+      ShipAddr: atAddress_(o)
         ? { Line1: o.address.street, City: o.address.city, CountrySubDivisionCode: 'IL', PostalCode: o.address.zip, Country: 'US' }
         : undefined,
       BillEmail: { Address: o.customer.email },
@@ -2939,7 +2966,7 @@ function sendMessageReceivedEmail_(cfg, m) {
 function sendConfirmationEmail_(cfg, o) {
   const inv = o.invoice;
   const first = (o.customer.name || '').split(' ')[0];
-  const isDel = o.fulfillment === 'delivery';
+  const isDel = atAddress_(o);   // drop-off or at their place: no pickup address box
   const note = inv.note
     ? '<div style="font-size:15px;border-left:3px solid ' + C.coral + ';padding:4px 0 4px 14px;margin-bottom:18px"><em>“' + esc_(inv.note) + '”</em><br><span style="color:' + C.muted + ';font-size:13px">— Sweet Nothings</span></div>'
     : '';
@@ -3172,11 +3199,11 @@ function orderCalEvent_(cfg, o) {
       details: 'Sweet Nothings order ' + o.number + ': ' + kits.map((it) => it.qty + ' × ' + it.title).join(', ') };
   }
   if (paidNow_(o) || !o.handoff || !o.handoff.date || !clock24_(o.handoff.time)) return null;
-  const isDel = o.fulfillment === 'delivery' && o.address;
+  const isDel = atAddress_(o);
   const s = clock24_(o.handoff.time);
   const endMin = s[0] * 60 + s[1] + 30;
   const two = (n) => String(n).padStart(2, '0');
-  return { id: o.number, title: isDel ? 'Cookies from Sweet Nothings arrive' : 'Pick up cookies from Sweet Nothings', date: o.handoff.date,
+  return { id: o.number, title: o.fulfillment === 'home' ? 'Sweet Nothings at your place' : isDel ? 'Cookies from Sweet Nothings arrive' : 'Pick up cookies from Sweet Nothings', date: o.handoff.date,
     start: two(s[0]) + ':' + two(s[1]), end: two(Math.min(23, Math.floor(endMin / 60))) + ':' + two(endMin % 60),
     venue: isDel ? '' : 'Sweet Nothings', address: isDel ? o.address.street + ', ' + o.address.city + ' ' + o.address.zip : cfg.pickupAddress || cfg.pickupCity || '',
     details: 'Sweet Nothings order ' + o.number + '\n' + itemsText_(o) + (!isDel && cfg.pickupInstructions ? '\n\n' + cfg.pickupInstructions : '') +
@@ -3279,7 +3306,7 @@ function sendOrderMessageEmail_(cfg, o, text) {
 }
 
 /* ---------- Pickup / drop-off time: confirmed, and the reminder the day before ---------- */
-function handoffLabel_(o) { return o.fulfillment === 'delivery' ? 'Drop-off' : 'Pickup'; }
+function handoffLabel_(o) { return o.fulfillment === 'delivery' ? 'Drop-off' : o.fulfillment === 'home' ? 'Visit' : 'Pickup'; }
 // "Fri, Nov 6 at 5:00 PM" (times saved as 17:00 from the admin's time box)
 function handoffWhen_(o) {
   const t = String(o.handoff.time || '');
@@ -3290,10 +3317,10 @@ function handoffWhen_(o) {
 // kind: 'confirm' (Melissa set the time) or 'reminder' (the morning before). note: optional words from Melissa.
 function sendHandoffEmail_(cfg, o, kind, note) {
   const label = handoffLabel_(o);
-  const isDel = o.fulfillment === 'delivery' && o.address;
+  const isDel = atAddress_(o);
   const when = handoffWhen_(o);
   const place = isDel ? o.address.street + ', ' + o.address.city + ' ' + o.address.zip : cfg.pickupAddress;
-  const title = kind === 'reminder' ? (isDel ? 'Your cookies arrive tomorrow' : 'See you tomorrow!') : 'Your ' + label.toLowerCase() + ' time is set';
+  const title = kind === 'reminder' ? (o.fulfillment === 'home' ? 'See you tomorrow!' : isDel ? 'Your cookies arrive tomorrow' : 'See you tomorrow!') : 'Your ' + label.toLowerCase() + ' time is set';
   const cal = orderCalButtons_(cfg, o);
   const intro = kind === 'reminder'
     ? 'Just a reminder about your ' + label.toLowerCase() + ' tomorrow.'
@@ -3371,8 +3398,9 @@ function sendMessageReplyEmail_(cfg, m, text) {
   });
 }
 
-// "24 Custom Cookies", "12 Mini Artisan", or for a class "2 spots · Class: Holiday decorating"
+// "24 Custom Cookies", "12 Mini Artisan", a class "2 spots · Class: Holiday decorating", a custom order "1 × Cookie party"
 function itemHeading_(it) {
+  if (it.kind === 'other') return it.qty + ' × ' + it.desc;
   if (it.kind === 'kit') return it.qty + ' × Pre-order: ' + it.title;
   return it.kind === 'class' ? it.qty + ' spot' + (it.qty > 1 ? 's' : '') + ' · Class: ' + it.title : it.qty + ' ' + itemLabel_(it.kind);
 }
@@ -3420,12 +3448,12 @@ function nextSteps_() {
 }
 
 // "Best pickup window" or "Best drop-off window": when the customer said they can meet Melissa (she confirms the exact time).
-function windowLabel_(o) { return o.fulfillment === 'delivery' ? 'Best drop-off window' : 'Best pickup window'; }
+function windowLabel_(o) { return o.fulfillment === 'delivery' ? 'Best drop-off window' : o.fulfillment === 'home' ? 'Time window' : 'Best pickup window'; }
 
 // forOwner: true for the owner alert; 'confirmed' for email #2 (the pickup address is shown above the facts there).
 function facts_(o, forOwner) {
-  const where = o.fulfillment === 'delivery' && o.address
-    ? ['Drop-off to', esc_(o.address.street) + ', ' + esc_(o.address.city) + ' ' + esc_(o.address.zip)]
+  const where = atAddress_(o)
+    ? [o.fulfillment === 'home' ? 'At your place' : 'Drop-off to', esc_(o.address.street) + ', ' + esc_(o.address.city) + ' ' + esc_(o.address.zip)]
     : ['Pickup', forOwner === true ? 'Pickup' : esc_(getConfig_().pickupCity) + (forOwner === 'confirmed' ? ' (address above)' : ' (address sent once confirmed)')];
   const cell = (k, v) => '<td style="width:50%;vertical-align:top;padding:0 12px 14px 0"><div style="color:' + C.muted + ';font-size:12px;text-transform:uppercase;letter-spacing:.06em">' + k + '</div><div style="font-weight:600;margin-top:2px;font-size:14px">' + v + '</div></td>';
   return '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:4px">' +
@@ -3469,7 +3497,7 @@ function totalsBlock_(o, totalLabel) {
     row('Subtotal', money_(o.subtotal)) +
     (o.discount ? row('Promo code ' + esc_(o.promoCode), '−' + money_(o.discount)) : '') +
     (tax ? row(tax.label, tax.amount === null ? '<span style="color:' + C.muted + ';font-size:14px">Added to your invoice</span>' : money_(tax.amount)) : '') +
-    (cookies ? row(isDel ? 'Drop-off' : 'Pickup', isDel ? money_(o.deliveryFee) : 'Free') : '') +
+    (cookies && o.fulfillment !== 'home' ? row(isDel ? 'Drop-off' : 'Pickup', isDel ? money_(o.deliveryFee) : 'Free') : '') +
     (o.giftCredit ? row('Gift card' + (o.promoCode ? ' ' + esc_(o.promoCode) : ''), '−' + money_(o.giftCredit)) : '') +
     '<tr><td style="border-top:1px solid ' + C.line + ';padding-top:10px"><strong>' + beforeTax_(o, totalLabel) + '</strong></td>' +
       '<td align="right" style="border-top:1px solid ' + C.line + ';padding-top:10px;font-family:' + SERIF + ';font-size:30px;font-weight:700">' + money_(o.total) + '</td></tr>' +
@@ -3512,7 +3540,7 @@ function totalsText_(o, totalLabel) {
   return ['Subtotal: ' + money_(o.subtotal),
     o.discount ? 'Promo code ' + o.promoCode + ': -' + money_(o.discount) : '',
     tax ? tax.label + ': ' + (tax.amount === null ? 'added to your invoice' : money_(tax.amount)) : '',
-    cookies ? (o.fulfillment === 'delivery' ? 'Drop-off: ' + money_(o.deliveryFee) : 'Pickup: Free') : '',
+    cookies && o.fulfillment !== 'home' ? (o.fulfillment === 'delivery' ? 'Drop-off: ' + money_(o.deliveryFee) : 'Pickup: Free') : '',
     o.giftCredit ? 'Gift card: -' + money_(o.giftCredit) : '',
     beforeTax_(o, totalLabel) + ': ' + money_(o.total)].filter(Boolean).join('\n');
 }
