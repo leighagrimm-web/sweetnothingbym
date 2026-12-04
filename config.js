@@ -142,7 +142,7 @@ const SN_DEFAULTS = {
     .map((l) => ({ photo: '[' + l + ' cookie photo]', caption: l + ' cookies' }))
 };
 /* LIVE SNAPSHOT START */
-// Live settings as of 2026-11-24 (node .claude/snapshot.js). The Sheet always wins once it answers.
+// Live settings as of 2026-12-04 (node .claude/snapshot.js). The Sheet always wins once it answers.
 Object.assign(SN_DEFAULTS, {
  "acceptingOrders": true,
  "leadDays": 14,
@@ -588,7 +588,6 @@ Object.assign(SN_DEFAULTS, {
  ],
  "classesPayOnline": true,
  "blockedDates": [
-  "2026-11-26",
   "2026-12-24",
   "2026-12-25",
   "2026-12-26"
