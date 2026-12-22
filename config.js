@@ -142,7 +142,7 @@ const SN_DEFAULTS = {
     .map((l) => ({ photo: '[' + l + ' cookie photo]', caption: l + ' cookies' }))
 };
 /* LIVE SNAPSHOT START */
-// Live settings as of 2026-12-04 (node .claude/snapshot.js). The Sheet always wins once it answers.
+// Live settings as of 2026-12-22 (node .claude/snapshot.js). The Sheet always wins once it answers.
 Object.assign(SN_DEFAULTS, {
  "acceptingOrders": true,
  "leadDays": 14,
@@ -389,15 +389,15 @@ Object.assign(SN_DEFAULTS, {
    "end": "8:00PM",
    "address": "106 S. Emerson St., Mount Prospect, IL",
    "price": 60,
-   "max": 18,
+   "max": 15,
    "cutoff": "",
    "desc": "Join us for a fun, hands-on class where you'll learn basic cookie decorating techniques and create this adorable set of 6-Christmas-themed cookies!\n\nAll supplies included. Step-by-step instruction. No experience needed. Take home (and eat!) your creations.",
-   "photo": "",
+   "photo": "https://drive.google.com/file/d/1QXxi8maOrZtc51xWGW4-sGSM7PODwdGM/view?usp=drivesdk",
    "when": "",
    "button": "Add to bag",
    "venue": "Khepri Kitchen & Coffee",
    "summary": "Decorate 6 Christmas themed cookies to take home. All supplies included",
-   "flyer": ""
+   "flyer": "https://drive.google.com/file/d/1QXxi8maOrZtc51xWGW4-sGSM7PODwdGM/view?usp=drivesdk"
   },
   {
    "id": "emwte4ktp",
