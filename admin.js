@@ -24,6 +24,7 @@
   let busy = false;
   let ordersView = 'active';  // which tab inside Orders: 'active' or 'past' (completed, cancelled, declined, expired)
   let orderSearch = '';
+  let shownOrders = [];   // the orders the Orders page is showing now (for Print list)
   let toastTimer = null;
 
   // google.script.run as a promise.
@@ -254,6 +255,14 @@
             "**Create & approve** emails the confirmation and invoice in one step; the customer never gets a “request received” email. **Save without approving** keeps it as Pending review.",
             "**+ Custom Order** is for anything with your own price, like a cookie party: what it is, the quantity (1 for a flat price, or the number of guests), the price each, and **No tax** or **Taxed (food rate)**. It doesn’t count toward your weekly cookie limits. Choose **At their place** for a party at their home: you enter their address and there’s no drop-off fee.",
             "QuickBooks uses two products for these: **Custom Order (no tax)** and **Custom Order (taxed)**. The site makes them the first time. Give **Custom Order (taxed)** the same sales tax category as Custom Cookies in QuickBooks, once, so it gets the food rate."
+          ]
+        },
+        {
+          "q": "Printing a pickup list or sign-in sheet",
+          "go": "orders",
+          "a": [
+            "**Orders → Print list** prints exactly what the page is showing now. Pick **Active** or **Past** and type in the search box first, for example **Santa** for one kit, or a name, to print just those orders. Orders are listed by the date they’re needed.",
+            "On the **Dashboard**, open a class or kit card and use **Print sign-in sheet** or **Print pickup list** for that one event. Each list has a box to tick, name, phone, what they ordered, **Paid?** (unpaid ones are in bold) and room for notes, with allergies filled in. The dashboard’s own **Print** button prints the whole week."
           ]
         },
         {
@@ -503,8 +512,9 @@
   // Newest first. Add an entry with each update (id = the date it went live, plus a letter for a second one that day);
   // "go" links to the admin tab it's about.
   const RELEASES = [
-    { id: '2026-12-21', title: 'Class sign-ups can close early', items: [
-      { t: 'Sign-ups close', d: 'On a class card (button: Add to bag), a new “Sign-ups close” box sets how many days before the class sign-ups stop. The website then says “Sign up by …” and, after that day, “Sign-ups are closed”. Leave 0 to take sign-ups until the day of the class. Phone orders can still add a late sign-up.', go: 'events' }
+    { id: '2026-12-21', title: 'Sign-up deadlines and print lists', items: [
+      { t: 'Sign-ups close', d: 'On a class card (button: Add to bag), a new “Sign-ups close” box sets how many days before the class sign-ups stop. The website then says “Sign up by …” and, after that day, “Sign-ups are closed”. Leave 0 to take sign-ups until the day of the class. Phone orders can still add a late sign-up.', go: 'events' },
+      { t: 'Print a check-off list', d: 'Orders has a Print list button that prints exactly what the page is showing, so search first (for example “Santa”) to get one kit’s pickup list. On the dashboard, each class or kit card has Print sign-in sheet / Print pickup list. The page has a box to tick, name, phone, what, paid or unpaid, and room for notes.', go: 'orders' }
     ] },
     { id: '2026-11-30', title: 'Custom orders and parties', items: [
       { t: 'A Custom Order line in phone orders', d: 'Add phone order now has + Custom Order: type what it is (a cookie party, a one-off item), the quantity and your price each, and choose No tax or Taxed (food rate). It goes through the usual approve → QuickBooks invoice → payment steps, with payment due a week before like cookies.', go: 'orders' },
@@ -597,7 +607,7 @@
       '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start">' +
         '<div><h2 id="orders-h">Orders</h2><p class="sub" id="orders-sub"></p>' +
           '<button type="button" class="link-btn orders-how" data-orders-how aria-expanded="false">How orders work</button></div>' +
-        '<div class="row-gap" style="gap:8px"><button type="button" class="btn small" data-po="new">+ Add phone order</button></div>' +
+        '<div class="row-gap" style="gap:8px"><button type="button" class="btn ghost small" data-orders-print>Print list</button><button type="button" class="btn small" data-po="new">+ Add phone order</button></div>' +
       '</div>' +
       '<div class="order-tabs" role="tablist" aria-label="Which orders">' +
         '<button type="button" role="tab" data-orders-view="active"></button><button type="button" role="tab" data-orders-view="past"></button></div>' +
@@ -945,6 +955,7 @@
     const inView = (o) => (past ? !isActive(o) : isActive(o));
     const found = orders.filter((o) => orderMatches(o, orderSearch));
     let list = found.filter(inView);
+    shownOrders = list;
     if (past) list = list.slice().sort((a, b) => (b.dateNeeded || '').localeCompare(a.dateNeeded || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
     // Searching: say how many matched, and point to the other tab when the matches are there.
     const elsewhere = orderSearch ? found.length - list.length : 0;
@@ -1011,8 +1022,8 @@
   function orderMatches(o, q) {
     if (!q) return true;
     const c = o.customer || {};
-    const hay = [o.number, c.name, c.email, c.phone, o.eventType, o.address && o.address.zip, o.address && o.address.city, o.status]
-      .concat(o.items.map((it) => it.title || '')).join(' ').toLowerCase();
+    const hay = [o.number, c.name, c.email, c.phone, o.eventType, o.address && o.address.zip, o.address && o.address.city, o.status, o.type]
+      .concat(o.items.map((it) => (it.title || '') + ' ' + (it.kind === 'other' ? it.desc || '' : ''))).join(' ').toLowerCase();
     const digits = hay.replace(/\D/g, ' ') + ' ' + String(c.phone || '').replace(/\D/g, '');
     return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => {
       const d = w.replace(/\D/g, '');
@@ -1174,6 +1185,7 @@
   // Class bookings and pre-orders on one day, grouped into one card per class or kit: its time, how many booked or
   // ordered of the max, and everyone (open the card to see them). Expired ones don't count, so they're left out.
   const dashOpenClasses = {};
+  const dashGroups = {};   // the class / kit cards on the dashboard by key, for Print list
   function classCards(list, day) {
     const groups = {};
     list.filter((o) => o.status !== 'Expired').forEach((o) => o.items.filter(SN.paidNow).forEach((it) => {
@@ -1182,6 +1194,7 @@
       g.spots += it.qty;
       g.people.push({ o, qty: it.qty });
     }));
+    Object.keys(groups).forEach((k) => { dashGroups[groups[k].key] = groups[k]; });
     return Object.keys(groups).map((k) => {
       const g = groups[k], ev = g.ev || {};
       const max = ev.max !== '' && ev.max != null ? Number(ev.max) : 0;
@@ -1194,6 +1207,7 @@
           '<span class="dash-class-more">' + g.people.length + (g.kit ? ' order' : ' booking') + (g.people.length === 1 ? '' : 's') + '</span></summary>' +
         '<ul>' + g.people.map((p) => '<li><button type="button" class="link-btn" data-dash-open="' + esc(p.o.number) + '">' + esc(p.o.customer.name || p.o.number) + '</button>' +
           '<span>' + (g.kit ? '× ' + p.qty : p.qty + ' spot' + (p.qty === 1 ? '' : 's')) + ' · ' + esc(p.o.status) + '</span></li>').join('') + '</ul>' +
+        '<div class="dash-class-print"><button type="button" class="btn ghost small" data-dash-printlist="' + esc(g.key) + '">Print ' + (g.kit ? 'pickup list' : 'sign-in sheet') + '</button></div>' +
         '</details>';
     }).join('');
   }
@@ -1339,13 +1353,72 @@
   document.addEventListener('visibilitychange', autoRefresh);
   window.addEventListener('focus', autoRefresh);
 
+  /* ---------- Printable check-off lists ---------- */
+  // One clean page (not a copy of the screen): a box to tick, who, phone, what, paid or not, and room for notes.
+  // opts: { title, sub, rows: [{ name, phone, what, when, num, pay, notes }], when: show the "When" column }
+  const payLabel = (o) => {
+    if (['Declined', 'Cancelled', 'Expired'].indexOf(o.status) !== -1) return o.status;
+    if (o.status === 'Pending review') return 'Not approved yet';
+    if (o.status === 'Awaiting payment' || o.status === 'Invoice sent') return 'Unpaid';
+    if (o.status === 'Booked') return 'Booked';
+    return 'Paid';
+  };
+  const lastName = (n) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[p.length - 1] : p[0] || ''; };
+  const byLastName = (a, b) => lastName(a.name).localeCompare(lastName(b.name)) || String(a.name).localeCompare(String(b.name));
+  function printList(opts) {
+    const old = document.getElementById('print-sheet');
+    if (old) old.remove();
+    const cols = (opts.when ? 8 : 7);
+    const row = (r) => '<tr><td><span class="ps-box"></span></td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(r.phone) + '</td><td>' + esc(r.what) + '</td>' +
+      (opts.when ? '<td>' + esc(r.when) + '</td>' : '') + '<td>' + esc(r.num) + '</td><td class="' + (/unpaid|not approved/i.test(r.pay) ? 'ps-unpaid' : '') + '">' + esc(r.pay) + '</td><td>' + esc(r.notes) + '</td></tr>';
+    const el = document.createElement('div');
+    el.id = 'print-sheet';
+    el.innerHTML = '<h1>' + esc(opts.title) + '</h1><p class="ps-sub">' + esc(opts.sub) + '</p>' +
+      '<table class="ps-table"><thead><tr><th></th><th>Name</th><th>Phone</th><th>What</th>' + (opts.when ? '<th>When</th>' : '') + '<th>Order</th><th>Paid?</th><th class="ps-notes">Notes</th></tr></thead><tbody>' +
+      (opts.rows.length ? opts.rows.map(row).join('') : '<tr><td colspan="' + cols + '">Nothing to list.</td></tr>') + '</tbody></table>' +
+      '<p class="ps-foot">Sweet Nothings by M · printed ' + esc(new Date().toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</p>';
+    document.body.appendChild(el);
+    document.body.classList.add('printing-list');
+    window.addEventListener('afterprint', () => document.body.classList.remove('printing-list'), { once: true });
+    window.print();
+  }
+  const itemsLine = (o) => o.items.map((it) => (SN.paidNow(it) || it.kind === 'other' ? it.qty + ' × ' + (it.title || it.desc) : it.qty + ' ' + SN.itemLabel(it.kind))).join(', ');
+  // The Orders page's list as it's showing now (Active or Past, plus whatever's typed in the search box).
+  function printOrdersList() {
+    if (!shownOrders.length) { toast('There are no orders showing to print.'); return; }
+    const rows = shownOrders.slice().map((o) => {
+      const how = isClass(o) ? o.type : o.fulfillment === 'delivery' ? 'Drop-off' : o.fulfillment === 'home' ? 'At their place' : 'Pickup';
+      return { date: o.dateNeeded || '', name: o.customer.name || o.customer.email, phone: o.customer.phone, what: itemsLine(o), num: o.number, pay: payLabel(o),
+        when: [o.dateNeeded ? dayLabel(o.dateNeeded) : '', how, o.handoff && o.handoff.time ? fmtTime(o.handoff.time) : ''].filter(Boolean).join(' · '),
+        notes: o.allergies ? 'Allergy: ' + o.allergies : '' };
+    }).sort((a, b) => a.date.localeCompare(b.date) || byLastName(a, b));
+    const past = ordersView === 'past';
+    printList({ title: 'Orders: ' + (past ? 'past' : 'active') + (orderSearch ? ' matching “' + orderSearch + '”' : ''),
+      sub: rows.length + ' order' + (rows.length === 1 ? '' : 's') + ', by the date needed', rows, when: true });
+  }
+  // One class's sign-in sheet or one kit's pickup list from the dashboard.
+  function printRoster(key) {
+    const g = dashGroups[key];
+    if (!g) return;
+    const ev = g.ev || {};
+    const people = g.people.filter((p) => ['Cancelled', 'Declined', 'Expired'].indexOf(p.o.status) === -1);
+    const rows = people.map((p) => ({ name: p.o.customer.name || p.o.customer.email, phone: p.o.customer.phone, num: p.o.number, pay: payLabel(p.o),
+      what: g.kit ? '× ' + p.qty : p.qty + ' spot' + (p.qty === 1 ? '' : 's'), notes: p.o.allergies ? 'Allergy: ' + p.o.allergies : '' })).sort(byLastName);
+    const total = people.reduce((a, p) => a + p.qty, 0);
+    const when = [ev.date ? dayLabel(ev.date, { weekday: 'long', month: 'long', day: 'numeric' }) : '', ev.start ? fmtTime(ev.start) + (ev.end ? '–' + fmtTime(ev.end) : '') : '', ev.venue || ''].filter(Boolean).join(' · ');
+    printList({ title: (ev.title || g.title) + (g.kit ? ': pickup list' : ': sign-in sheet'),
+      sub: [g.kit ? (g.kit && ev.date ? 'Pickup ' : '') + when : when, total + (g.kit ? ' ordered' : ' spot' + (total === 1 ? '' : 's') + ' booked') + ' · ' + people.length + (g.kit ? ' order' : ' booking') + (people.length === 1 ? '' : 's')].filter(Boolean).join(' · '),
+      rows, when: false });
+  }
+
   function onDashClick(b) {
     if (b.dataset.dashOpen) { openReview(b.dataset.dashOpen, b); return; }
+    if (b.dataset.dashPrintlist) { printRoster(b.dataset.dashPrintlist); return; }
     const act = b.dataset.dash;
     if (act === 'prev') dashWeek = addDays(dashWeek, -7);
     if (act === 'next') dashWeek = addDays(dashWeek, 7);
     if (act === 'today') dashWeek = SN.mondayOf(SN.isoDate(new Date()));
-    if (act === 'print') { window.print(); return; }
+    if (act === 'print') { document.body.classList.remove('printing-list'); window.print(); return; }
     if (act === 'refresh') { b.textContent = 'Refreshing…'; refreshOrders().then(() => toast('Orders refreshed from the Sheet')).catch(failed); return; }
     renderDashboard();
   }
@@ -2790,7 +2863,8 @@
       if (pob) { onPhoneClick(pob); return; }
       const rvb = e.target.closest('[data-rv]');
       if (rvb) { onReviewClick(rvb); return; }
-      const db = e.target.closest('[data-dash], [data-dash-open]');
+      if (e.target.closest('[data-orders-print]')) { printOrdersList(); return; }
+      const db = e.target.closest('[data-dash], [data-dash-open], [data-dash-printlist]');
       if (db) { onDashClick(db); return; }
       const pb = e.target.closest('[data-pay]');
       if (pb) { onPayClick(pb); return; }

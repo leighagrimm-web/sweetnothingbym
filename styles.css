@@ -720,3 +720,23 @@ textarea.input.one-line { min-height: 0; resize: none; line-height: 1.4; }
 /* Admin review: the tax choice under a custom order invoice line. */
 .inv-tax { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -2px 0 12px; }
 .inv-tax .input { width: auto; min-height: 38px; }
+
+/* Printable check-off lists (admin Orders / dashboard "Print list"): only this sheet prints, as plain black on white. */
+#print-sheet { display: none; }
+.dash-class-print { padding: 4px 0 2px; }
+@media print {
+  body.printing-list > *:not(#print-sheet) { display: none !important; }
+  body.printing-list { background: #fff !important; }
+  body.printing-list #print-sheet { display: block !important; color: #000; background: #fff; font-family: 'DM Sans', Arial, sans-serif; }
+  #print-sheet h1 { font-size: 22px; margin: 0 0 2px; color: #000; }
+  #print-sheet .ps-sub { margin: 0 0 14px; font-size: 13px; color: #333; }
+  #print-sheet .ps-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #print-sheet .ps-table th { text-align: left; border-bottom: 2px solid #000; padding: 6px 8px; font-size: 12px; color: #000; }
+  #print-sheet .ps-table td { border-bottom: 1px solid #888; padding: 10px 8px; vertical-align: top; }
+  #print-sheet .ps-table thead { display: table-header-group; }
+  #print-sheet .ps-table tr { break-inside: avoid; }
+  #print-sheet .ps-table th.ps-notes { width: 24%; }
+  #print-sheet .ps-box { display: inline-block; width: 16px; height: 16px; border: 1.5px solid #000; }
+  #print-sheet .ps-unpaid { font-weight: 700; }
+  #print-sheet .ps-foot { margin-top: 14px; font-size: 11px; color: #555; }
+}
