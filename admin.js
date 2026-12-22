@@ -14,7 +14,7 @@
   let cfg = null;          // settings being edited
   let stamp = '';          // fingerprint of the Sheet's settings when loaded (to notice when someone else saves)
   let base = null;         // the settings as last loaded or saved (cleaned), so Save sends only what changed here
-  const NEEDS_CODE = '2026-11-30';   // the Code.gs (CODE_VERSION) this page needs
+  const NEEDS_CODE = '2026-12-21';   // the Code.gs (CODE_VERSION) this page needs
   let orders = [];
   let messages = [];
   let codes = [];
@@ -503,6 +503,9 @@
   // Newest first. Add an entry with each update (id = the date it went live, plus a letter for a second one that day);
   // "go" links to the admin tab it's about.
   const RELEASES = [
+    { id: '2026-12-21', title: 'Class sign-ups can close early', items: [
+      { t: 'Sign-ups close', d: 'On a class card (button: Add to bag), a new “Sign-ups close” box sets how many days before the class sign-ups stop. The website then says “Sign up by …” and, after that day, “Sign-ups are closed”. Leave 0 to take sign-ups until the day of the class. Phone orders can still add a late sign-up.', go: 'events' }
+    ] },
     { id: '2026-11-30', title: 'Custom orders and parties', items: [
       { t: 'A Custom Order line in phone orders', d: 'Add phone order now has + Custom Order: type what it is (a cookie party, a one-off item), the quantity and your price each, and choose No tax or Taxed (food rate). It goes through the usual approve → QuickBooks invoice → payment steps, with payment due a week before like cookies.', go: 'orders' },
       { t: 'At their place', d: 'Phone orders can now be Pickup, Drop-off or At their place, for a party at the customer’s home: their address, no drop-off fee. Emails say “At your place”.', go: 'orders' },
@@ -2404,10 +2407,11 @@
     if ((ev.button === 'Add to bag' || kit) && ev.max !== '' && ev.max != null) return n + (kit ? ' ordered, ' : ' booked, ') + Math.max(0, ev.max - n) + (kit ? ' left' : ' spots left');
     return n ? n + (kit ? ' ordered' : ' booked') : '';
   }
-  // Under "Pre-orders close": the last day customers can order.
+  // Under "Pre-orders close" / "Sign-ups close": the last day customers can order or sign up.
   function cutoffHint(ev) {
-    const by = SN.preorderBy(ev);
-    return by ? 'Last day to order: ' + SN.prettyDate(by, { weekday: 'short', month: 'short', day: 'numeric' }) + '. Leave 0 to take orders until the pickup date.' : 'Set the pickup date to see the last day to order.';
+    const by = SN.preorderBy(ev), kit = ev.button === 'Pre-order';
+    if (!by) return 'Set the ' + (kit ? 'pickup' : 'class') + ' date to see the last day to ' + (kit ? 'order' : 'sign up') + '.';
+    return 'Last day to ' + (kit ? 'order' : 'sign up') + ': ' + SN.prettyDate(by, { weekday: 'short', month: 'short', day: 'numeric' }) + '. Leave 0 to take ' + (kit ? 'orders until the pickup date' : 'sign-ups until the day of the class') + '. Phone orders can still add late ones.';
   }
   function renderEvents() {
     const n = cfg.events.length;
@@ -2428,7 +2432,7 @@
           field(id('price'), ev.button === 'Pre-order' ? 'Price each' : 'Price per person', '<div class="input-wrap"><span>$</span><input id="' + id('price') + '" type="number" min="0" step="1" ' + attrs('price') + ' value="' + esc(ev.price) + '"></div>') +
           field(id('max'), ev.button === 'Pre-order' ? 'How many you can make' : 'Max attendees', '<input class="input" id="' + id('max') + '" type="number" min="1" ' + attrs('max') + ' value="' + esc(ev.max) + '" placeholder="No limit">',
             maxHint(ev)) +
-          (ev.button === 'Pre-order' ? field(id('cutoff'), 'Pre-orders close', '<div class="input-wrap"><input id="' + id('cutoff') + '" type="number" min="0" step="1" ' + attrs('cutoff') + ' value="' + esc(ev.cutoff) + '" placeholder="0"><span>days before</span></div>',
+          (ev.button === 'Pre-order' || ev.button === 'Add to bag' ? field(id('cutoff'), ev.button === 'Pre-order' ? 'Pre-orders close' : 'Sign-ups close', '<div class="input-wrap"><input id="' + id('cutoff') + '" type="number" min="0" step="1" ' + attrs('cutoff') + ' value="' + esc(ev.cutoff) + '" placeholder="0"><span>days before</span></div>',
             '<span data-cutoff-hint="' + i + '">' + cutoffHint(ev) + '</span>') : '') +
         '</div>' +
         field(id('address'), 'Address', '<textarea class="input one-line" rows="1" id="' + id('address') + '" ' + attrs('address') + ' placeholder="e.g. 106 S. Emerson St., Mount Prospect, IL">' + esc(ev.address) + '</textarea>', 'Customers tap it for directions in their maps app.') +

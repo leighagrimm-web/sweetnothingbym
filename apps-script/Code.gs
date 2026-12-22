@@ -583,7 +583,7 @@ function paidWord_(o) {
   const kit = o.items.some((it) => it.kind === 'kit'), cls = o.items.some((it) => it.kind === 'class');
   return kit && cls ? 'booking' : kit ? 'pre-order' : 'class';
 }
-// A pre-order's last order day: the event date minus its cutoff days ('' = no date set).
+// A pre-order's or class's last order day: the event date minus its cutoff days ('' = no date set).
 function preorderBy_(ev) { return ev.date ? addDaysISO_(ev.date, -(Number(ev.cutoff) || 0)) : ''; }
 
 // From the Orders + OrderItems tabs:
@@ -963,6 +963,7 @@ function validateOrder_(cfg, b, admin) {
       const qty = Math.floor(Number(raw.qty));
       if (!ev) { errors.push('a class that’s no longer available was in your bag. Please remove it'); return; }
       if (ev.date && ev.date < today) { errors.push(ev.title + ' has already happened. Please remove it'); return; }
+      if (!admin && preorderBy_(ev) && preorderBy_(ev) < today) { errors.push('sign-ups for ' + ev.title + ' have closed. Please remove it'); return; }
       if (!(qty >= 1 && qty <= 20)) { errors.push(ev.title + ': 1 to 20 spots'); return; }
       if (ev.spotsLeft !== undefined && qty > ev.spotsLeft) {
         errors.push(ev.spotsLeft ? 'fewer spots in ' + ev.title + ' (only ' + ev.spotsLeft + ' left)' : ev.title + ' is sold out. Please remove it');
@@ -1847,7 +1848,7 @@ function sendHandoffReminders_(sh, rows) {
 // 8 days out gets one reminder email (after 9 AM), with the amount due and the QuickBooks pay link.
 const PAY_DUE_DAYS = 7;
 // Bump this (the date) whenever admin.js needs something new from Code.gs, and set NEEDS_CODE in admin.js to match.
-const CODE_VERSION = '2026-11-30';
+const CODE_VERSION = '2026-12-21';
 function daysUntil_(iso) {
   const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
   return Math.round((Date.parse(iso + 'T12:00:00Z') - Date.parse(today + 'T12:00:00Z')) / 864e5);

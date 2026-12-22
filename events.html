@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261130a">
+<link rel="stylesheet" href="styles.css?v=20261221a">
 </head>
 <body data-page="events">
 <div id="site-header"></div>
@@ -31,9 +31,9 @@
   </section>
 </main>
 <div id="site-footer"></div>
-<script src="config.js?v=20261130a"></script>
-<script src="layout.js?v=20261130a"></script>
-<script src="order.js?v=20261130a"></script>
+<script src="config.js?v=20261221a"></script>
+<script src="layout.js?v=20261221a"></script>
+<script src="order.js?v=20261221a"></script>
 <script>
 // Heading from the Sheet's Pages tab; one card per row on the Events tab. Anything left blank doesn't show.
 // Classes ("Add to bag") show spots left and go in the bag, booked and paid at checkout with no approval needed.
@@ -48,7 +48,8 @@ SN.ready.then(function () {
   const inBag = (id) => SN.getBag().filter((it) => SN.paidNow(it) && it.eventId === id).reduce((a, it) => a + it.qty, 0);
   const isClass = (ev) => ev.button === 'Add to bag';
   const isKit = (ev) => ev.button === 'Pre-order';
-  const closed = (ev) => (isKit(ev) ? !SN.preorderOpen(ev) : !!(ev.date && ev.date < today));
+  // A class or kit stops taking orders its "closes" days before its date (0 = on the day); SN.preorderOpen works for both.
+  const closed = (ev) => !SN.preorderOpen(ev);
   const canBook = (ev) => (isClass(ev) || isKit(ev)) && Number(ev.price) > 0 && !closed(ev);
   // A kit's date is when it's picked up.
   const whenText = (ev) => { const w = SN.classWhen(ev); return w && isKit(ev) ? 'Pickup ' + w : w; };
@@ -56,7 +57,7 @@ SN.ready.then(function () {
   // where: 'card' or 'panel', so the card and the open Details panel each get their own spots picker.
   function bookArea(ev, where) {
     if (!isClass(ev) && !isKit(ev)) return '';
-    if (closed(ev)) return '<p class="hint">' + (isKit(ev) ? 'Pre-orders are closed.' : 'This class has already happened.') + '</p>';
+    if (closed(ev)) return '<p class="hint">' + (isKit(ev) ? 'Pre-orders are closed.' : ev.date && ev.date < today ? 'This class has already happened.' : 'Sign-ups are closed.') + '</p>';
     if (!(Number(ev.price) > 0)) return '<a class="btn ghost" href="#" aria-disabled="true">' + (isKit(ev) ? 'Pre-orders open soon' : 'Booking opens soon') + '</a>';
     const left = ev.spotsLeft === undefined ? 10 : ev.spotsLeft - inBag(ev.id);
     if (ev.spotsLeft === 0) return '<a class="btn ghost" href="#" aria-disabled="true">Sold out</a>';
@@ -78,7 +79,9 @@ SN.ready.then(function () {
     return isKit(ev) ? ev.spotsLeft + ' left' : ev.spotsLeft + ' of ' + ev.max + ' spots left';
   };
   // "Order by Fri, Dec 19" while a kit's pre-orders are open.
-  const orderByText = (ev) => (isKit(ev) && canBook(ev) && SN.preorderBy(ev) ? 'Order by ' + SN.prettyDate(SN.preorderBy(ev), { weekday: 'short', month: 'short', day: 'numeric' }) : '');
+  // "Order by Fri, Dec 19" on a kit, "Sign up by Fri, Dec 11" on a class, only when it closes before the event itself.
+  const orderByText = (ev) => ((isKit(ev) || (isClass(ev) && Number(ev.cutoff) > 0)) && canBook(ev) && SN.preorderBy(ev)
+    ? (isKit(ev) ? 'Order by ' : 'Sign up by ') + SN.prettyDate(SN.preorderBy(ev), { weekday: 'short', month: 'short', day: 'numeric' }) : '');
   const priceLine = (ev) => {
     const price = priceText(ev), extra = [spotsText(ev), orderByText(ev)].filter(Boolean).join(' · ');
     return price || extra ? '<p class="price">' + esc(price) + (extra ? ' <span>' + (price ? '· ' : '') + esc(extra) + '</span>' : '') + '</p>' : '';

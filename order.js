@@ -522,7 +522,7 @@ SN.ready.then(function () {
       const ev = SN.classEvent(cfg, it);
       const kit = it.kind === 'kit';
       if (!ev || ev.button !== (kit ? 'Pre-order' : 'Add to bag')) return it.title + ' is no longer available (please remove it)';
-      if (kit && !SN.preorderOpen(ev)) return 'pre-orders for ' + ev.title + ' have closed (please remove it)';
+      if (!SN.preorderOpen(ev)) return (kit ? 'pre-orders for ' : 'sign-ups for ') + ev.title + ' have closed (please remove it)';
       if (ev.spotsLeft !== undefined && it.qty > ev.spotsLeft) return ev.spotsLeft ? 'only ' + ev.spotsLeft + (kit ? ' left of ' : ' spots left in ') + ev.title : ev.title + ' is sold out (please remove it)';
       return '';
     }).filter(Boolean);
